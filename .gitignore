@@ -1,0 +1,31 @@
+# データセット
+Dataset/
+
+# 重みファイル
+*.pth
+*.pt
+*.ckpt
+
+# 学習結果・推論結果
+saved_results/
+inference_results/
+visualize/
+feature/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# ログ
+*.log
+log.txt
+
+# OS・エディタ
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
