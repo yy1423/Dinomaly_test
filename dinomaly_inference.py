@@ -149,19 +149,40 @@ def inference(args):
         os.makedirs(npy_dir, exist_ok=True)
 
     # 推論
+    import time
+
     results = []
+    dir_counters = {}  # ディレクトリごとの通し番号カウンター
     with torch.no_grad():
         for imgs, paths in dataloader:
             imgs = imgs.to(device)
-            en, de = model(imgs)
 
+            # バッチ単位の推論時間計測
+            if device.startswith('cuda'):
+                torch.cuda.synchronize()
+            t_start = time.time()
+
+            en, de = model(imgs)
             anomaly_map, _ = cal_anomaly_maps(en, de, imgs.shape[-1])
             anomaly_map = gaussian_kernel(anomaly_map)
+
+            if device.startswith('cuda'):
+                torch.cuda.synchronize()
+            t_end = time.time()
+
+            batch_time = t_end - t_start
+            per_image_time = batch_time / imgs.shape[0]
 
             for i in range(imgs.shape[0]):
                 amap = anomaly_map[i, 0].cpu().numpy()
                 img_path = paths[i]
-                fname = os.path.splitext(os.path.basename(img_path))[0]
+
+                # ディレクトリ名と通し番号で保存名を生成
+                dir_name = os.path.basename(os.path.dirname(img_path))
+                if dir_name not in dir_counters:
+                    dir_counters[dir_name] = 0
+                dir_counters[dir_name] += 1
+                save_name = f'{dir_name}_{dir_counters[dir_name]:04d}'
 
                 # 異常スコア（上位1%の平均）
                 flat = amap.ravel()
@@ -176,9 +197,10 @@ def inference(args):
 
                 results.append({
                     'path': img_path,
-                    'filename': os.path.basename(img_path),
+                    'filename': f'{save_name}.png',
                     'score': score,
                     'label': label,
+                    'time_ms': per_image_time * 1000,
                 })
 
                 # ヒートマップ保存
@@ -191,18 +213,26 @@ def inference(args):
                     heatmap = cvt2heatmap(min_max_norm(amap) * 255)
                     overlay = show_cam_on_image(img_bgr, heatmap)
 
-                    save_path = os.path.join(heatmap_dir, f'{fname}_heatmap.png')
+                    # スコアと推論時間をテキストとして描画
+                    text_score = f'Score: {score:.4f}'
+                    text_time = f'Time: {per_image_time*1000:.1f}ms'
+                    cv2.putText(overlay, text_score, (10, 30),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+                    cv2.putText(overlay, text_time, (10, 60),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+
+                    save_path = os.path.join(heatmap_dir, f'{save_name}_heatmap.png')
                     cv2.imwrite(save_path, overlay)
 
                 # npy保存
                 if args.save_npy:
-                    save_path = os.path.join(npy_dir, f'{fname}.npy')
+                    save_path = os.path.join(npy_dir, f'{save_name}.npy')
                     np.save(save_path, amap)
 
     # CSV出力
     csv_path = os.path.join(args.output_dir, 'results.csv')
     with open(csv_path, 'w', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=['filename', 'score', 'label', 'path'])
+        writer = csv.DictWriter(f, fieldnames=['filename', 'score', 'label', 'time_ms', 'path'])
         writer.writeheader()
         for r in results:
             writer.writerow(r)
@@ -211,14 +241,16 @@ def inference(args):
     print(f'\n{"="*60}')
     print(f'推論結果: {len(results)} 枚')
     print(f'{"="*60}')
-    print(f'{"ファイル名":<40} {"スコア":>8} {"判定":>4}')
-    print(f'{"-"*60}')
+    print(f'{"ファイル名":<40} {"スコア":>8} {"判定":>4} {"時間(ms)":>8}')
+    print(f'{"-"*68}')
     for r in results:
-        print(f'{r["filename"]:<40} {r["score"]:>8.4f} {r["label"]:>4}')
+        print(f'{r["filename"]:<40} {r["score"]:>8.4f} {r["label"]:>4} {r["time_ms"]:>8.1f}')
 
     scores = [r['score'] for r in results]
-    print(f'{"-"*60}')
+    times = [r['time_ms'] for r in results]
+    print(f'{"-"*68}')
     print(f'スコア: min={min(scores):.4f}, max={max(scores):.4f}, mean={np.mean(scores):.4f}')
+    print(f'推論時間: mean={np.mean(times):.1f}ms/枚')
 
     if args.threshold is not None:
         n_ng = sum(1 for r in results if r['label'] == 'NG')
@@ -252,7 +284,7 @@ if __name__ == '__main__':
                         help='異常判定の閾値（未指定時はスコアのみ）')
     parser.add_argument('--image_size', type=int, default=512)
     parser.add_argument('--crop_size', type=int, default=448)
-    parser.add_argument('--batch_size', type=int, default=8)
+    parser.add_argument('--batch_size', type=int, default=1)
     parser.add_argument('--num_workers', type=int, default=4)
     parser.add_argument('--save_heatmap', action='store_true', default=True,
                         help='ヒートマップ画像を保存 (デフォルト: True)')

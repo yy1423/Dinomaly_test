@@ -394,7 +394,11 @@ def evaluation_batch(model, dataloader, device, _class_=None, max_ratio=0, resiz
         gt_list_sp = torch.cat(gt_list_sp).flatten().cpu().numpy()
         pr_list_sp = torch.cat(pr_list_sp).flatten().cpu().numpy()
 
-        aupro_px = compute_pro(gt_list_px, pr_list_px)
+        # マスク画像がない場合（全てゼロ）はAUPRO計算をスキップ
+        if set(gt_list_px.flatten().astype(int)) == {0, 1}:
+            aupro_px = compute_pro(gt_list_px, pr_list_px)
+        else:
+            aupro_px = 0.0
 
         gt_list_px, pr_list_px = gt_list_px.ravel(), pr_list_px.ravel()
 
